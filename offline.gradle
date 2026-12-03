@@ -1,0 +1,27 @@
+// The same init script is applied to the main build, buildSrc and included builds.
+def repositoryPath = System.getProperty('abdm.offline.repository')
+if (!repositoryPath) {
+    throw new GradleException('Set -Dabdm.offline.repository to the prepared Maven repository')
+}
+def localRepo = new File(repositoryPath).toURI()
+
+beforeSettings { settings ->
+    settings.pluginManagement.repositories {
+        maven { url = localRepo }
+    }
+}
+
+gradle.settingsEvaluated { settings ->
+    settings.dependencyResolutionManagement.repositories {
+        maven { url = localRepo }
+    }
+}
+
+allprojects {
+    buildscript.repositories {
+        maven { url = localRepo }
+    }
+    repositories {
+        maven { url = localRepo }
+    }
+}

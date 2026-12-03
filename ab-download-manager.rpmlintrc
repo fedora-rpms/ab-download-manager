@@ -1,0 +1,2 @@
+# The JDK launcher opens this private library by path within the app image.
+addFilter(r'^ab-download-manager\.x86_64: E: invalid-soname /usr/lib64/ab-download-manager/lib/libapplauncher\.so libjpackageapplauncheraux\.so$')

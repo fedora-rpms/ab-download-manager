@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=AB Download Manager
+GenericName=Download Manager
+GenericName[ru]=Менеджер загрузок
+Comment=Manage downloads with queues, scheduling and browser integration
+Comment[ru]=Управление загрузками, очередями и расписанием
+Exec=abdownloadmanager
+TryExec=abdownloadmanager
+Icon=abdownloadmanager
+Terminal=false
+Categories=Network;FileTransfer;
+StartupWMClass=com-abdownloadmanager-desktop-AppKt
