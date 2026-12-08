@@ -18,7 +18,7 @@
 
 Name:           ab-download-manager
 Version:        1.11.4
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Download manager with queues, scheduling and browser integration
 License:        Apache-2.0 AND BSD-3-Clause AND (GPL-2.0-only WITH Classpath-exception-2.0) AND MIT AND MPL-2.0
 URL:            https://abdownloadmanager.com
@@ -34,9 +34,10 @@ Source7:        verify-package.py
 Source8:        Skia-LICENSE.txt
 Source9:        README.md
 Source10:       ab-download-manager.rpmlintrc
+# Honor SKIP_ANDROID_BUILD during Gradle project selection.
+Patch0:         skip-android-project-for-desktop-build.patch
 
 ExclusiveArch:  x86_64
-BuildRequires:  binutils
 BuildRequires:  desktop-file-utils
 BuildRequires:  java-25-openjdk-devel
 BuildRequires:  java-25-openjdk-jmods
@@ -66,20 +67,22 @@ Provides:       bundled(skiko) = 0.150.1
 Provides:       bundled(slf4j) = 2.0.20
 
 %global appdir %{_libdir}/%{name}
+%global jvm_dir %{_jvmdir}/java-25-openjdk
+%global annotations_jar %{_javadir}/jetbrains-annotations.jar
 %global __provides_exclude_from ^%{appdir}/.*$
-# Native launcher and renderer binaries are supplied by OpenJDK and Skiko.
-%undefine _debugsource_packages
-# Refresh Skiko's sidecar after RPM's debug/strip processing.
-%global __os_install_post %{__os_install_post} \
-    sha256sum %{buildroot}%{appdir}/lib/app/libskiko-linux-x64.so | cut -d ' ' -f 1 > %{buildroot}%{appdir}/lib/app/libskiko-linux-x64.so.sha256 \
-%{nil}
+# The OpenJDK and Skiko ELF inputs have symbol tables but no DWARF sections.
+%global debug_package %{nil}
+# Keep those symbols and the original Skiko checksum intact.
+%global __brp_strip %{nil}
+# The copied ELF files retain the build IDs from their original packages.
+%global _build_id_links none
 
 %description
 AB Download Manager manages downloads with multiple connections, queues,
 scheduling, pause and resume, speed limits, and browser integration.
 
 %prep
-%autosetup -n %{name}-%{commit}
+%autosetup -n %{name}-%{commit} -p1
 mkdir -p .rpm-inputs
 unzip -q %{SOURCE1} -d .rpm-inputs
 tar -xf %{SOURCE3} -C .rpm-inputs
@@ -88,7 +91,7 @@ cp -p %{SOURCE8} Skia-LICENSE.txt
 cp -p %{SOURCE9} README.Fedora.md
 
 %build
-export JAVA_HOME=%{_jvmdir}/java-25-openjdk
+export JAVA_HOME=%{jvm_dir}
 export PATH="$JAVA_HOME/bin:$PATH"
 export GRADLE_USER_HOME="$PWD/.gradle-rpm"
 export GITHUB_CI=true
@@ -97,16 +100,20 @@ export GITHUB_SHA=%{commit}
 export SKIP_ANDROID_BUILD=true
 .rpm-inputs/gradle-%{gradle_version}/bin/gradle \
     --offline --no-daemon --no-parallel --max-workers=2 \
-    --no-build-cache --no-configuration-cache --console=plain \
+    --no-build-cache --no-configuration-cache --console=plain --warning-mode all \
     -Pkotlin.compiler.execution.strategy=in-process \
     -Dorg.gradle.java.installations.auto-download=false \
     -Dabdm.offline.repository="$PWD/.rpm-inputs/maven" \
     --init-script %{SOURCE4} :desktop:app:createReleaseDistributable
 
 %install
+make_relative_link() {
+    local target=$1 link=$2
+    ln -sfn -- "$(realpath -ms --relative-to="${link%/*}" "$target")" "%{buildroot}$link"
+}
+
 install -d %{buildroot}%{_licensedir}/%{name}
-ln -s %{_jvmdir}/java-25-openjdk/legal/jdk.jpackage \
-    %{buildroot}%{_licensedir}/%{name}/jpackage
+make_relative_link %{jvm_dir}/legal/jdk.jpackage %{_licensedir}/%{name}/jpackage
 app=desktop/app/build/compose/binaries/main-release/app/ABDownloadManager
 install -d %{buildroot}%{appdir}
 cp -a "$app"/. %{buildroot}%{appdir}/
@@ -116,24 +123,18 @@ jars=%{buildroot}%{appdir}/lib/app
 annotations=("$jars"/annotations-*.jar)
 test "${#annotations[@]}" = 1
 test -f "${annotations[0]}"
-ln -sfn %{_javadir}/jetbrains-annotations.jar "${annotations[0]}"
+make_relative_link %{annotations_jar} "${annotations[0]#%{buildroot}}"
 chmod 0755 %{buildroot}%{appdir}/lib/libapplauncher.so "$jars/libskiko-linux-x64.so"
-# An inherited debug link points to a different package's debuginfo.
-for path in bin/ABDownloadManager lib/libapplauncher.so lib/app/libskiko-linux-x64.so; do
-    native=%{buildroot}%{appdir}/$path
-    objcopy --remove-section=.gnu_debuglink "$native"
-done
 for launcher in ABDownloadManagerCli ABDownloadManagerNativeMessagingHost; do
     cmp "$app/bin/ABDownloadManager" "$app/bin/$launcher"
     ln -f %{buildroot}%{appdir}/bin/ABDownloadManager "%{buildroot}%{appdir}/bin/$launcher"
 done
 
 rm -rf %{buildroot}%{appdir}/lib/runtime
-ln -s %{_jvmdir}/java-25-openjdk %{buildroot}%{appdir}/lib/runtime
+make_relative_link %{jvm_dir} %{appdir}/lib/runtime
 install -d %{buildroot}%{_bindir}
-launcher_path=$(realpath -ms --relative-to=%{_bindir} %{appdir}/bin)
-ln -s "$launcher_path/ABDownloadManager" %{buildroot}%{_bindir}/abdownloadmanager
-ln -s "$launcher_path/ABDownloadManagerCli" %{buildroot}%{_bindir}/abdownloadmanager-cli
+make_relative_link %{appdir}/bin/ABDownloadManager %{_bindir}/abdownloadmanager
+make_relative_link %{appdir}/bin/ABDownloadManagerCli %{_bindir}/abdownloadmanager-cli
 install -Dpm0644 desktop/app/icons/icon.png \
     %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/abdownloadmanager.png
 install -Dpm0644 %{SOURCE5} \
@@ -141,9 +142,21 @@ install -Dpm0644 %{SOURCE5} \
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/abdownloadmanager.desktop
-python3 %{SOURCE7} %{buildroot}%{appdir} %{_javadir}/jetbrains-annotations.jar
-test "$(readlink %{buildroot}%{appdir}/lib/runtime)" = "%{_jvmdir}/java-25-openjdk"
-version_output=$(HOME="$PWD" %{buildroot}%{appdir}/bin/ABDownloadManagerCli --version)
+
+# Provide the system link targets in a temporary copy of the install layout.
+check_root=$(mktemp -d "%{buildroot}.check.XXXXXX")
+trap 'rm -rf -- "$check_root"' EXIT
+cp -al %{buildroot}/. "$check_root/"
+for path in %{jvm_dir} %{annotations_jar}; do
+    install -d "$check_root${path%/*}"
+    ln -s "$path" "$check_root$path"
+done
+check_app="$check_root%{appdir}"
+annotations_link=$(realpath -ms --relative-to=%{appdir}/lib/app %{annotations_jar})
+python3 %{SOURCE7} "$check_app" "$annotations_link"
+test "$check_app/lib/runtime" -ef %{jvm_dir}
+test -r "$check_root%{_licensedir}/%{name}/jpackage/LICENSE"
+version_output=$(HOME="$PWD" "$check_app/bin/ABDownloadManagerCli" --version)
 echo "$version_output"
 test "$version_output" = "ABDownloadManagerCli version %{version}"
 
@@ -158,6 +171,11 @@ test "$version_output" = "ABDownloadManagerCli version %{version}"
 %{_datadir}/icons/hicolor/512x512/apps/abdownloadmanager.png
 
 %changelog
+* Tue Dec 08 2026 Dmitry Kobelev <43450651+vertigo-red@users.noreply.github.com> - 1.11.4-2
+- Keep the original OpenJDK and Skiko ELF files with their symbol tables.
+- Use relative links for the system JVM, annotations JAR, and jpackage license.
+- Skip configuring the Android app for desktop builds and show Gradle deprecations.
+
 * Thu Dec 03 2026 Dmitry Kobelev <43450651+vertigo-red@users.noreply.github.com> - 1.11.4-1
 - Build 1.11.4 for Fedora using COPR make_srpm and an offline Maven repository.
 - Use Fedora OpenJDK 25 and JetBrains annotations in the desktop runtime.

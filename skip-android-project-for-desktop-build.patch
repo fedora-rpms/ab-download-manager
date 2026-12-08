@@ -1,0 +1,13 @@
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -15,7 +15,9 @@
+ 
+ rootProject.name = "ABDownloadManager"
+ 
+-include("android:app")
++if (!providers.environmentVariable("SKIP_ANDROID_BUILD").orNull.toBoolean()) {
++    include("android:app")
++}
+ include("desktop:app")
+ include("desktop:app-utils")
+ include("desktop:shared")
